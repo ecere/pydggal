@@ -276,7 +276,7 @@ setup(
     cffi_modules=cffi_modules,
     # setup_requires is deprecated -- build dependencies must now be specified in pyproject.toml
     #setup_requires=['setuptools', 'ecdev >= 0.0.5post1', 'cffi >= 1.0.0'],
-    install_requires=['ecrt >= 0.0.7', 'cffi >= 1.0.0'],
+    install_requires=['ecrt >= 0.0.7.post1', 'cffi >= 1.0.0'],
     packages=packages,
     package_dir=package_dir,
     package_data=package_data,

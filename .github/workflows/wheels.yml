@@ -63,9 +63,11 @@ jobs:
             CIBW_SKIP: "*-win32 pp*-win* cp*t-*"
             # This ensures WIN_SHELL_COMMANDS does not get defined on Windows in crossplatform.mk, which breaks deep directory creations
             # since commands are executed in a UNIX-like shell expecting 'mkdir -p'
-            CIBW_ENVIRONMENT: 'MSYSCON=y PIP_FIND_LINKS="https://test.pypi.org/simple/ecrt https://test.pypi.org/simple/ecdev"'
+            CIBW_ENVIRONMENT: 'MSYSCON=y' # PIP_FIND_LINKS="https://test.pypi.org/simple/ecrt https://test.pypi.org/simple/ecdev"'
+            CIBW_TEST_SOURCES: dggal/bindings_examples/py
+            CIBW_TEST_COMMAND: "python -X faulthandler {project}/dggal/bindings_examples/py/info.py"
             # This manually installs the ARM64 ecdev dependency in $(ARM64_PACKAGES) since the macos-latest runner wrongly installs the x86_64 one
-            CIBW_BEFORE_BUILD_MACOS: "${{ runner.arch == 'ARM64' && format('python -m pip install \"ecdev>=0.0.7rc1\" --platform macosx_10_15_arm64 --only-binary=:all: --upgrade --target {0}/arm64_packages', github.workspace) || '' }}"
+            CIBW_BEFORE_BUILD_MACOS: "${{ runner.arch == 'ARM64' && format('python -m pip install \"ecdev>=0.0.7\" --platform macosx_10_15_arm64 --only-binary=:all: --upgrade --target {0}/arm64_packages', github.workspace) || '' }}"
             CIBW_BUILD_VERBOSITY: 1
             CIBW_REPAIR_WHEEL_COMMAND_LINUX: 'auditwheel repair -w {dest_dir} {wheel} --exclude libecrt.so'
             CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: 'delvewheel repair --exclude ecrt.dll -w {dest_dir} {wheel}'
