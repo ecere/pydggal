@@ -2,8 +2,8 @@ name: Build
 
 on: [push, pull_request]
 
-env
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
   build_wheels:
@@ -12,11 +12,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-13, macos-latest]
-        # os: [ubuntu-latest]
-        # os: [windows-2019] #latest]
-        # os: [macos-latest]
-        # os: [macos-13]
         os: [ubuntu-latest, windows-2022, ubuntu-24.04-arm, macos-15-intel, macos-latest]
 
     steps:
@@ -28,18 +23,18 @@ jobs:
         with:
           python-version: '3.11'
 
-      # Apply patch only on Windows
       - name: Apply header patch on Windows
         if: matrix.os == 'windows-2022'
+        shell: cmd
         run: |
-          # Patch MinGW-w64 header files currently causing troubles for eC compiler (C99 .namedmembers assignments in AVX files, and re-defnitions of function type typedef in winbase.h)
-          #git apply --directory=mingw64 '${{ github.workspace }}\patches\mingw64-gcc-12.2.0-patches.patch'
-          cd C:\
-          copy ${{ github.workspace }}\patches\lib\gcc\x86_64-w64-mingw32\12.2.0\include\avx512fp16intrin.h C:\mingw64\lib\gcc\x86_64-w64-mingw32\14.2.0\include\avx512fp16intrin.h
-          copy ${{ github.workspace }}\patches\lib\gcc\x86_64-w64-mingw32\12.2.0\include\avx512fp16vlintrin.h C:\mingw64\lib\gcc\x86_64-w64-mingw32\14.2.0\include\avx512fp16vlintrin.h
-          copy ${{ github.workspace }}\patches\x86_64-w64-mingw32\include\winbase.h C:\mingw64\x86_64-w64-mingw32\include\winbase.h
+          if not exist "C:\mingw64\lib\gcc\x86_64-w64-mingw32\14.2.0\include" (
+            echo Expected C:\mingw64 GCC 14.2.0 include directory not found.
+            exit /b 1
+          )
+          copy /Y "${{ github.workspace }}\patches\lib\gcc\x86_64-w64-mingw32\12.2.0\include\avx512fp16intrin.h" "C:\mingw64\lib\gcc\x86_64-w64-mingw32\14.2.0\include\avx512fp16intrin.h"
+          copy /Y "${{ github.workspace }}\patches\lib\gcc\x86_64-w64-mingw32\12.2.0\include\avx512fp16vlintrin.h" "C:\mingw64\lib\gcc\x86_64-w64-mingw32\14.2.0\include\avx512fp16vlintrin.h"
+          copy /Y "${{ github.workspace }}\patches\x86_64-w64-mingw32\include\winbase.h" "C:\mingw64\x86_64-w64-mingw32\include\winbase.h"
 
-      # Used to host cibuildwheel
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
@@ -48,49 +43,50 @@ jobs:
         run: git submodule update --init --recursive
 
       - name: Install cibuildwheel
-        run: python3 -m pip install cibuildwheel #==2.23.3
+        run: python3 -m pip install cibuildwheel
 
-      - name: Set ARM64 path only on Apple Silicon
-        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+      - name: Prepare isolated directories
         run: |
-          echo "ARM64_PACKAGES=${{ github.workspace }}/arm64_packages" >> $GITHUB_ENV
+          python3 -c '
+          import os, shutil
+          for d in [os.environ.get("RUNNER_TEMP", "/tmp") + "/ec_isolated", os.path.join(os.getcwd(), "wheelhouse")]:
+              shutil.rmtree(d, ignore_errors=True)
+              os.makedirs(d, exist_ok=True)
+          '
+          if [ "${{ runner.os }}" = "macOS" ] && [ "${{ runner.arch }}" = "ARM64" ]; then
+            mkdir -p "${{ github.workspace }}/arm64_packages"
+            echo "ARM64_PACKAGES=${{ github.workspace }}/arm64_packages" >> "$GITHUB_ENV"
+          fi
+
       - name: Build wheels
         run: python3 -m cibuildwheel --output-dir wheelhouse
         env:
-            CIBW_ENABLE: "pypy pypy-eol"
-            # Windows PyPy 3.8 build is currently failing due to https://github.com/python-cffi/cffi/issues/170
-            # 32-bit builds on Windows are not supported because the MinGW-w64 does not have multilib enabled
-            CIBW_SKIP: "*-win32 pp*-win* cp*t-*"
-            # This ensures WIN_SHELL_COMMANDS does not get defined on Windows in crossplatform.mk, which breaks deep directory creations
-            # since commands are executed in a UNIX-like shell expecting 'mkdir -p'
-            CIBW_ENVIRONMENT: 'MSYSCON=y PIP_FIND_LINKS="https://test.pypi.org/simple/ecrt https://test.pypi.org/simple/ecdev"'
-            # This manually installs the ARM64 ecdev dependency in $(ARM64_PACKAGES) since the macos-latest runner wrongly installs the x86_64 one
-            CIBW_BEFORE_BUILD_MACOS: "${{ runner.arch == 'ARM64' && format('python -m pip install \"ecdev>=0.0.7rc1\" --platform macosx_10_15_arm64 --only-binary=:all: --upgrade --target {0}/arm64_packages', github.workspace) || '' }}"
-            CIBW_BUILD_VERBOSITY: 1
-            CIBW_REPAIR_WHEEL_COMMAND_LINUX: 'auditwheel repair -w {dest_dir} {wheel} --exclude libecrt.so'
-            CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: 'delvewheel repair --exclude ecrt.dll -w {dest_dir} {wheel}'
-            # CIBW_REPAIR_WHEEL_COMMAND_MACOS: 'delocate-wheel -w {dest_dir} -v {wheel}'
-            CIBW_REPAIR_WHEEL_COMMAND_MACOS: >
-              sh -c '
-                set -e
-
-                TMP_DIR=$(mktemp -d);
-                unzip -q {wheel} -d "$TMP_DIR";
-
-                otool -L "$TMP_DIR"/dggal/lib/libdggal.dylib;
-                otool -l "$TMP_DIR"/dggal/lib/libdggal.dylib;
-
-                otool -L "$TMP_DIR"/dggal/bin/dgg;
-                otool -l "$TMP_DIR"/dggal/bin/dgg;
-
-                rm -r "$TMP_DIR"
-
-                cp {wheel} {dest_dir}
-              '
-
-        #   CIBW_SOME_OPTION: value
-        #   CIBW_BEFORE_BUILD: |
-        #       python3 -c "print('setuptools version:', setuptools.__version__)"
+          CIBW_ENABLE: "pypy pypy-eol"
+          CIBW_SKIP: "*-win32 pp*-win* cp*t-*"
+          CIBW_ENVIRONMENT: 'MSYSCON=y PIP_FIND_LINKS="https://test.pypi.org/simple/ecrt https://test.pypi.org/simple/ecdev"'
+          CIBW_BEFORE_BUILD: >
+            sh -c '
+              set -e
+              rm -rf "${RUNNER_TEMP:-/tmp}/ec_build_scratch"
+              mkdir -p "${RUNNER_TEMP:-/tmp}/ec_build_scratch"
+              git submodule foreach --recursive "git clean -fdx || true"
+            '
+          CIBW_BEFORE_BUILD_MACOS: "${{ runner.arch == 'ARM64' && format('python -m pip install \"ecdev>=0.0.7rc1\" --platform macosx_10_15_arm64 --only-binary=:all: --upgrade --target {0}/arm64_packages', github.workspace) || '' }}"
+          CIBW_BUILD_VERBOSITY: "1"
+          CIBW_REPAIR_WHEEL_COMMAND_LINUX: 'auditwheel repair -w {dest_dir} {wheel} --exclude libecrt.so'
+          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: 'delvewheel repair --exclude ecrt.dll -w {dest_dir} {wheel}'
+          CIBW_REPAIR_WHEEL_COMMAND_MACOS: >
+            sh -c '
+              set -e
+              TMP_DIR=$(mktemp -d)
+              trap "rm -rf \"$TMP_DIR\"" EXIT
+              unzip -q {wheel} -d "$TMP_DIR"
+              otool -L "$TMP_DIR"/dggal/lib/libdggal.dylib
+              otool -l "$TMP_DIR"/dggal/lib/libdggal.dylib
+              otool -L "$TMP_DIR"/dggal/bin/dgg
+              otool -l "$TMP_DIR"/dggal/bin/dgg
+              cp {wheel} {dest_dir}
+            '
 
       - uses: actions/upload-artifact@v7
         with:
